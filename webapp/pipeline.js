@@ -1,0 +1,178 @@
+// Main coordination pipeline
+
+class QualityClassifier {
+    constructor(modelPath, classesPath) {
+        this.modelPath = modelPath;
+        this.classesPath = classesPath;
+        this.model = null;
+        this.classes = [];
+    }
+
+    async load() {
+        this.model = await tf.loadGraphModel(this.modelPath);
+        try {
+            const res = await fetch(this.classesPath);
+            this.classes = await res.json();
+        } catch (e) {
+            console.error("Failed to load classes.json", e);
+        }
+        console.log("Quality Classifier model loaded with classes:", this.classes);
+    }
+
+    async classifyCrop(cropCanvas) {
+        if (!this.model) return null;
+        
+        const result = tf.tidy(() => {
+            let img = tf.browser.fromPixels(cropCanvas);
+            // CNN expects 128x128 according to our python script
+            img = tf.image.resizeBilinear(img, [128, 128]);
+            // CNN trained with rescale 1./255
+            img = img.expandDims(0).toFloat().div(255.0);
+            return this.model.execute(img);
+        });
+
+        const data = await result.data();
+        tf.dispose(result);
+
+        // classes: [fresh, rotten]
+        return data; 
+    }
+}
+
+async function startPipeline() {
+    const webcamBtn = document.getElementById("webcam-btn");
+    const video = document.getElementById("video");
+    const overlay = document.getElementById("overlay");
+    const ctx = overlay.getContext("2d");
+    const cropCanvas = document.getElementById("crop-canvas");
+    const cropCtx = cropCanvas.getContext("2d");
+    const statusText = document.getElementById("status");
+
+    // Initialize tools
+    const yolo = new YoloDetector('models/yolov8n_web_model/model.json');
+    const cnn = new QualityClassifier('models/cnn_tfjs/model.json', 'models/cnn_tfjs/classes.json');
+    const tracker = new BoxTracker(15, 0.3);
+
+    try {
+        await yolo.load();
+        await cnn.load();
+        statusText.innerText = "Models Loaded! Please start your webcam.";
+        webcamBtn.disabled = false;
+    } catch(err) {
+        statusText.innerText = "Error loading models.";
+        console.error(err);
+        return;
+    }
+
+    webcamBtn.addEventListener('click', async () => {
+        try {
+            statusText.innerText = "Requesting webcam access...";
+            webcamBtn.disabled = true;
+            
+            // Request Webcam Stream
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { width: 640, height: 480, facingMode: "environment" },
+                audio: false
+            });
+            video.srcObject = stream;
+            
+            // Wait for video to be ready before starting inference
+            video.onloadedmetadata = () => {
+                video.play();
+                overlay.width = video.clientWidth;
+                overlay.height = video.clientHeight;
+                processFrame();
+                statusText.innerText = "Running Inference on Webcam...";
+            };
+        } catch (err) {
+            statusText.innerText = "Webcam error or permission denied.";
+            console.error("Camera error:", err);
+            webcamBtn.disabled = false;
+        }
+    });
+
+    video.addEventListener("resize", () => {
+        overlay.width = video.clientWidth;
+        overlay.height = video.clientHeight;
+    });
+
+    async function processFrame() {
+        if (video.paused || video.ended) {
+            startBtn.disabled = false;
+            statusText.innerText = "Video Ended.";
+            return;
+        }
+
+        // 1. Detect
+        const detections = await yolo.detect(video);
+        
+        // 2. Track
+        const trackedObjects = tracker.update(detections);
+        
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+        // 3. Classify & Display
+        for (let obj of trackedObjects) {
+            const [x, y, w, h] = obj.box;
+            
+            // Draw crop onto hidden canvas
+            cropCanvas.width = w;
+            cropCanvas.height = h;
+            cropCtx.drawImage(video, x, y, w, h, 0, 0, w, h);
+            
+            // Run CNN
+            const probs = await cnn.classifyCrop(cropCanvas);
+            
+            // 4. Stable Quality Output
+            obj.history.push(probs);
+            if (obj.history.length > 20) obj.history.shift(); // Keep last 20 frames
+
+            const numClasses = cnn.classes.length;
+            const avgProbs = new Array(numClasses).fill(0);
+            for (let p of obj.history) {
+                for(let i=0; i<numClasses; i++) avgProbs[i] += p[i];
+            }
+            
+            let maxProb = 0;
+            let topIndex = 0;
+            for(let i=0; i<numClasses; i++) {
+                avgProbs[i] /= obj.history.length;
+                if(avgProbs[i] > maxProb) {
+                    maxProb = avgProbs[i];
+                    topIndex = i;
+                }
+            }
+
+            const rawLabel = cnn.classes[topIndex] || "Unknown";
+            const isFresh = rawLabel.toLowerCase().includes("fresh");
+            let displayLabel = rawLabel.replace(/fresh/i, "").replace(/rotten/i, "");
+            displayLabel = displayLabel.charAt(0).toUpperCase() + displayLabel.slice(1);
+            
+            const condition = isFresh ? "Fresh" : "Rotten";
+            const label = `${condition} ${displayLabel}`;
+            const color = isFresh ? "#00FF00" : "#FF0000";
+
+            // Draw bounding box
+            const dispX = x * (overlay.width / video.videoWidth);
+            const dispY = y * (overlay.height / video.videoHeight);
+            const dispW = w * (overlay.width / video.videoWidth);
+            const dispH = h * (overlay.height / video.videoHeight);
+
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(dispX, dispY, dispW, dispH);
+
+            // Draw label
+            ctx.fillStyle = color;
+            ctx.font = "18px Arial";
+            ctx.fillText(`ID: ${obj.id} | ${label}`, dispX, dispY - 5);
+        }
+
+        requestAnimationFrame(processFrame);
+    }
+}
+
+// Start
+window.onload = () => {
+    startPipeline();
+};

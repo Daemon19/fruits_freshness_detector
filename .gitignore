@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+*.egg
+*.env
+venv/
+env/
+# Jupyter notebooks checkpoints
+.ipynb_checkpoints/
+# Dataset files you don’t want to version (large binaries, etc.)
+data/
+*.h5
+*.pth
+# OS / editor
+.DS_Store
+Thumbs.db

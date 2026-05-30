@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apple Quality Inspection</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; background: #f4f4f9; margin: 0; padding: 20px; }
+        h1 { color: #333; }
+        .container { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 20px; }
+        .video-wrapper { position: relative; display: inline-block; box-shadow: 0 4px 8px rgba(0,0,0,0.2); }
+        video { display: block; border-radius: 8px; width: 640px; height: auto; }
+        canvas { position: absolute; top: 0; left: 0; pointer-events: none; border-radius: 8px; width: 100%; height: 100%; }
+        .controls { margin-top: 15px; }
+        select, button, input { padding: 10px; font-size: 16px; margin: 5px; cursor: pointer; border-radius: 5px; border: 1px solid #ccc; }
+        #status { font-weight: bold; margin-top: 10px; color: #555; }
+    </style>
+    <!-- Load TensorFlow.js -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+</head>
+<body>
+    <h1>Stable Apple Quality Inspection</h1>
+    <div class="controls">
+        <button id="webcam-btn" disabled>Start Webcam</button>
+    </div>
+    <div id="status">Loading models...</div>
+    
+    <div class="container">
+        <div class="video-wrapper">
+            <video id="video" playsinline autoplay muted></video>
+            <canvas id="overlay"></canvas>
+        </div>
+    </div>
+
+    <!-- Hidden canvas for cropping -->
+    <canvas id="crop-canvas" style="display: none;"></canvas>
+
+    <!-- App JS files -->
+    <script src="detector.js"></script>
+    <script src="tracker.js"></script>
+    <script src="pipeline.js"></script>
+</body>
+</html>

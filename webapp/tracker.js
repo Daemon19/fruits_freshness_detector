@@ -34,7 +34,7 @@ class BoxTracker {
             for (let det of detections) {
                 this.tracks.push(this.createNewTrack(det.box));
             }
-            return this.tracks.map(t => ({ box: t.box, id: t.id, history: t.history }));
+            return this.tracks;
         }
 
         let assignedTracks = new Set();
@@ -84,11 +84,7 @@ class BoxTracker {
         // Remove dead tracks
         this.tracks = this.tracks.filter(t => t.age <= this.maxAge);
 
-        return matchedTrakersReturn.map(t => ({
-            box: t.box,
-            id: t.id,
-            history: t.history // Reference out so the pipeline can add classification results
-        }));
+        return matchedTrakersReturn;
     }
 
     createNewTrack(box) {
@@ -96,7 +92,9 @@ class BoxTracker {
             id: this.nextID++,
             box: box,
             age: 0,
-            history: [] // store past classification states for stability
+            history: [], // store past classification states for stability
+            label: null,
+            counted: false
         };
     }
 }

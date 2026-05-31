@@ -53,6 +53,7 @@ async function startPipeline() {
     const avgConfidenceEl = document.getElementById("avg-confidence");
     const detectionListEl = document.getElementById("detection-list");
     const eventHistory = [];
+    const inferenceCounts = { total: 0, fresh: 0, rotten: 0 };
 
     // Initialize tools
     const yolo = new YoloDetector('models/yolov8n_web_model/model.json');
@@ -121,10 +122,9 @@ async function startPipeline() {
         ctx.clearRect(0, 0, overlay.width, overlay.height);
 
         // 3. Classify & Display
-        let totalApples = trackedObjects.length;
-        let freshCount = 0;
-        let rottenCount = 0;
+        let currentObjectCount = trackedObjects.length;
         let confidenceSum = 0;
+        let confidentObjectCount = 0;
 
         for (let obj of trackedObjects) {
             const [x, y, w, h] = obj.box;
@@ -159,19 +159,31 @@ async function startPipeline() {
 
             const rawLabel = cnn.classes[topIndex] || "Unknown";
             const isFresh = rawLabel.toLowerCase().includes("fresh");
-            
-            if (rawLabel !== "Unknown") {
-                if (isFresh) freshCount += 1;
-                else rottenCount += 1;
-                confidenceSum += maxProb;
-                eventHistory.unshift(`${new Date().toLocaleTimeString()}: ${isFresh ? 'Fresh' : 'Rotten'} Apple (${(maxProb * 100).toFixed(0)}%)`);
-                if (eventHistory.length > 6) eventHistory.pop();
-            }
+            const condition = rawLabel !== "Unknown" ? (isFresh ? "Fresh" : "Rotten") : "Unknown";
+            const label = condition === "Unknown" ? "Unknown Apple" : `${condition} Apple`;
+            const color = condition === "Fresh" ? "#00FF00" : condition === "Rotten" ? "#FF0000" : "#999";
 
-            // Since we are apple-only, we can simplify the label
-            const condition = isFresh ? "Fresh" : "Rotten";
-            const label = `${condition} Apple`;
-            const color = isFresh ? "#00FF00" : "#FF0000";
+            if (condition !== "Unknown") {
+                if (obj.counted && obj.label && obj.label !== condition) {
+                    if (obj.label === "Fresh") inferenceCounts.fresh -= 1;
+                    if (obj.label === "Rotten") inferenceCounts.rotten -= 1;
+                    if (condition === "Fresh") inferenceCounts.fresh += 1;
+                    if (condition === "Rotten") inferenceCounts.rotten += 1;
+                }
+
+                if (!obj.counted) {
+                    inferenceCounts.total += 1;
+                    if (condition === "Fresh") inferenceCounts.fresh += 1;
+                    if (condition === "Rotten") inferenceCounts.rotten += 1;
+                    obj.counted = true;
+                    eventHistory.unshift(`${new Date().toLocaleTimeString()}: ${label} confirmed`);
+                    if (eventHistory.length > 6) eventHistory.pop();
+                }
+
+                obj.label = condition;
+                confidenceSum += maxProb;
+                confidentObjectCount += 1;
+            }
 
             // Draw bounding box
             const dispX = x * (overlay.width / video.videoWidth);
@@ -189,10 +201,10 @@ async function startPipeline() {
             ctx.fillText(`ID: ${obj.id} | ${label}`, dispX, dispY - 5);
         }
 
-        const averageConfidence = totalApples > 0 ? Math.round((confidenceSum / totalApples) * 100) : 0;
-        totalApplesEl.innerText = totalApples;
-        freshApplesEl.innerText = freshCount;
-        rottenApplesEl.innerText = rottenCount;
+        const averageConfidence = confidentObjectCount > 0 ? Math.round((confidenceSum / confidentObjectCount) * 100) : 0;
+        totalApplesEl.innerText = inferenceCounts.total;
+        freshApplesEl.innerText = inferenceCounts.fresh;
+        rottenApplesEl.innerText = inferenceCounts.rotten;
         avgConfidenceEl.innerText = `${averageConfidence}%`;
 
         if (eventHistory.length === 0) {

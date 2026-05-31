@@ -4,12 +4,25 @@ class QualityClassifier {
     constructor(modelPath, classesPath) {
         this.modelPath = modelPath;
         this.classesPath = classesPath;
-        this.model = null;
+        this.session = null;
         this.classes = [];
+        this.inputName = "input";
+        this.outputName = "dense_1";
     }
 
     async load() {
-        this.model = await tf.loadGraphModel(this.modelPath);
+        ort.env.wasm.wasmPaths =
+            "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/";
+
+        this.session = await ort.InferenceSession.create(this.modelPath, {
+            executionProviders: ["wasm"]
+        });
+
+        const inputNames = this.session.inputNames;
+        const outputNames = this.session.outputNames;
+        if (inputNames.length > 0) this.inputName = inputNames[0];
+        if (outputNames.length > 0) this.outputName = outputNames[0];
+
         try {
             const res = await fetch(this.classesPath);
             this.classes = await res.json();
@@ -17,25 +30,39 @@ class QualityClassifier {
             console.error("Failed to load classes.json", e);
         }
         console.log("Quality Classifier model loaded with classes:", this.classes);
+
+        const warmup = new ort.Tensor(
+            "float32",
+            new Float32Array(128 * 128 * 3),
+            [1, 128, 128, 3]
+        );
+        const warmupResult = await this.session.run({ [this.inputName]: warmup });
+        warmupResult[this.outputName].dispose();
     }
 
     async classifyCrop(cropCanvas) {
-        if (!this.model) return null;
-        
-        const result = tf.tidy(() => {
-            let img = tf.browser.fromPixels(cropCanvas);
-            // CNN expects 128x128 according to our python script
-            img = tf.image.resizeBilinear(img, [128, 128]);
-            // CNN trained with rescale 1./255
-            img = img.expandDims(0).toFloat().div(255.0);
-            return this.model.execute(img);
-        });
+        if (!this.session) return null;
+        if (cropCanvas.width < 1 || cropCanvas.height < 1) return null;
 
-        const data = await result.data();
-        tf.dispose(result);
+        const ctx = cropCanvas.getContext("2d", { willReadFrequently: true });
+        const { data } = ctx.getImageData(0, 0, 128, 128);
+        const input = new Float32Array(128 * 128 * 3);
 
-        // classes: [fresh, rotten]
-        return data; 
+        for (let i = 0; i < 128 * 128; i++) {
+            const offset = i * 4;
+            input[i * 3] = data[offset] / 255;
+            input[i * 3 + 1] = data[offset + 1] / 255;
+            input[i * 3 + 2] = data[offset + 2] / 255;
+        }
+
+        try {
+            const tensor = new ort.Tensor("float32", input, [1, 128, 128, 3]);
+            const result = await this.session.run({ [this.inputName]: tensor });
+            return Array.from(result[this.outputName].data);
+        } catch (e) {
+            console.error("Classification failed:", e);
+            return null;
+        }
     }
 }
 
@@ -45,7 +72,7 @@ async function startPipeline() {
     const overlay = document.getElementById("overlay");
     const ctx = overlay.getContext("2d");
     const cropCanvas = document.getElementById("crop-canvas");
-    const cropCtx = cropCanvas.getContext("2d");
+    const cropCtx = cropCanvas.getContext("2d", { willReadFrequently: true });
     const statusText = document.getElementById("status");
     const totalApplesEl = document.getElementById("total-apples");
     const freshApplesEl = document.getElementById("fresh-apples");
@@ -55,35 +82,38 @@ async function startPipeline() {
     const eventHistory = [];
     const inferenceCounts = { total: 0, fresh: 0, rotten: 0 };
 
-    // Initialize tools
-    const yolo = new YoloDetector('models/yolov8n_web_model/model.json');
-    const cnn = new QualityClassifier('models/apple_tfjs/model.json', 'models/apple_tfjs/classes.json');
+    const yolo = new YoloDetector("models/yolov8n_web_model/model.json");
+    const cnn = new QualityClassifier(
+        "models/apple_quality.onnx",
+        "models/apple_tfjs/classes.json"
+    );
     const tracker = new BoxTracker(15, 0.3);
 
     try {
+        await tf.setBackend("webgl");
+        await tf.ready();
         await yolo.load();
         await cnn.load();
-        statusText.innerText = "Models Loaded! Please start your webcam.";
-        webcamBtn.disabled = false;
-    } catch(err) {
+    } catch (err) {
         statusText.innerText = "Error loading models.";
         console.error(err);
         return;
     }
 
-    webcamBtn.addEventListener('click', async () => {
+    statusText.innerText = "Models Loaded! Please start your webcam.";
+    webcamBtn.disabled = false;
+
+    webcamBtn.addEventListener("click", async () => {
         try {
             statusText.innerText = "Requesting webcam access...";
             webcamBtn.disabled = true;
-            
-            // Request Webcam Stream
+
             const stream = await navigator.mediaDevices.getUserMedia({
                 video: { width: 640, height: 480, facingMode: "environment" },
                 audio: false
             });
             video.srcObject = stream;
-            
-            // Wait for video to be ready before starting inference
+
             video.onloadedmetadata = () => {
                 video.play();
                 overlay.width = video.clientWidth;
@@ -105,53 +135,51 @@ async function startPipeline() {
 
     async function processFrame() {
         if (video.paused || video.ended) {
-            startBtn.disabled = false;
+            webcamBtn.disabled = false;
             statusText.innerText = "Video Ended.";
             return;
         }
 
-        // 1. Detect
         let detections = await yolo.detect(video);
-        
-        // Filter for apples only (COCO class ID 47 is 'apple')
         detections = detections.filter(d => d.classId === 47);
-        
-        // 2. Track
+
         const trackedObjects = tracker.update(detections);
-        
+
         ctx.clearRect(0, 0, overlay.width, overlay.height);
 
-        // 3. Classify & Display
-        let currentObjectCount = trackedObjects.length;
         let confidenceSum = 0;
         let confidentObjectCount = 0;
 
         for (let obj of trackedObjects) {
             const [x, y, w, h] = obj.box;
-            
-            // Draw crop onto hidden canvas
-            cropCanvas.width = w;
-            cropCanvas.height = h;
-            cropCtx.drawImage(video, x, y, w, h, 0, 0, w, h);
-            
-            // Run CNN
+            if (w < 1 || h < 1) continue;
+
+            const srcX = Math.max(0, Math.floor(x));
+            const srcY = Math.max(0, Math.floor(y));
+            const srcW = Math.min(Math.ceil(w), video.videoWidth - srcX);
+            const srcH = Math.min(Math.ceil(h), video.videoHeight - srcY);
+            if (srcW < 1 || srcH < 1) continue;
+
+            cropCtx.clearRect(0, 0, 128, 128);
+            cropCtx.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, 128, 128);
+
             const probs = await cnn.classifyCrop(cropCanvas);
-            
-            // 4. Stable Quality Output
+            if (!probs) continue;
+
             obj.history.push(probs);
-            if (obj.history.length > 20) obj.history.shift(); // Keep last 20 frames
+            if (obj.history.length > 20) obj.history.shift();
 
             const numClasses = cnn.classes.length;
             const avgProbs = new Array(numClasses).fill(0);
             for (let p of obj.history) {
-                for(let i=0; i<numClasses; i++) avgProbs[i] += p[i];
+                for (let i = 0; i < numClasses; i++) avgProbs[i] += p[i];
             }
-            
+
             let maxProb = 0;
             let topIndex = 0;
-            for(let i=0; i<numClasses; i++) {
+            for (let i = 0; i < numClasses; i++) {
                 avgProbs[i] /= obj.history.length;
-                if(avgProbs[i] > maxProb) {
+                if (avgProbs[i] > maxProb) {
                     maxProb = avgProbs[i];
                     topIndex = i;
                 }
@@ -185,7 +213,6 @@ async function startPipeline() {
                 confidentObjectCount += 1;
             }
 
-            // Draw bounding box
             const dispX = x * (overlay.width / video.videoWidth);
             const dispY = y * (overlay.height / video.videoHeight);
             const dispW = w * (overlay.width / video.videoWidth);
@@ -195,7 +222,6 @@ async function startPipeline() {
             ctx.lineWidth = 3;
             ctx.strokeRect(dispX, dispY, dispW, dispH);
 
-            // Draw label
             ctx.fillStyle = color;
             ctx.font = "18px Arial";
             ctx.fillText(`ID: ${obj.id} | ${label}`, dispX, dispY - 5);
@@ -208,16 +234,15 @@ async function startPipeline() {
         avgConfidenceEl.innerText = `${averageConfidence}%`;
 
         if (eventHistory.length === 0) {
-            detectionListEl.innerHTML = '<li>No detections yet.</li>';
+            detectionListEl.innerHTML = "<li>No detections yet.</li>";
         } else {
-            detectionListEl.innerHTML = eventHistory.map(item => `<li>${item}</li>`).join('');
+            detectionListEl.innerHTML = eventHistory.map(item => `<li>${item}</li>`).join("");
         }
 
         requestAnimationFrame(processFrame);
     }
 }
 
-// Start
 window.onload = () => {
     startPipeline();
 };

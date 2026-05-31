@@ -233,8 +233,9 @@
             }
         }
     </style>
-    <!-- Load TensorFlow.js -->
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+    <!-- Load TensorFlow.js (YOLO) and ONNX Runtime (quality classifier) -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.min.js"></script>
 </head>
 <body>
     <div class="page-wrapper">
@@ -286,8 +287,8 @@
         </div>
     </div>
 
-    <!-- Hidden canvas for cropping -->
-    <canvas id="crop-canvas" style="display: none;"></canvas>
+    <!-- Off-screen canvas used for CNN crops (must not use display:none) -->
+    <canvas id="crop-canvas" width="128" height="128" style="position:absolute;left:-9999px;top:0;"></canvas>
 
     <!-- App JS files -->
     <script src="detector.js"></script>

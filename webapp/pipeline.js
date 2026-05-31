@@ -70,7 +70,6 @@ async function startPipeline() {
     const webcamBtn = document.getElementById("webcam-btn");
     const video = document.getElementById("video");
     const overlay = document.getElementById("overlay");
-    const videoFrame = document.getElementById("video-frame");
     const ctx = overlay.getContext("2d");
     const cropCanvas = document.getElementById("crop-canvas");
     const cropCtx = cropCanvas.getContext("2d", { willReadFrequently: true });
@@ -83,75 +82,12 @@ async function startPipeline() {
     const eventHistory = [];
     const inferenceCounts = { total: 0, fresh: 0, rotten: 0 };
 
-    const isMobile = window.matchMedia("(max-width: 768px), (pointer: coarse)").matches;
-    const frameSkip = isMobile ? 2 : 1;
-    let frameCount = 0;
-    let cameraStream = null;
-
-    video.setAttribute("playsinline", "");
-    video.setAttribute("webkit-playsinline", "");
-
     const yolo = new YoloDetector("models/yolov8n_web_model/model.json");
     const cnn = new QualityClassifier(
         "models/apple_quality.onnx",
         "models/apple_tfjs/classes.json"
     );
     const tracker = new BoxTracker(15, 0.3);
-
-    function syncOverlaySize() {
-        const w = video.clientWidth;
-        const h = video.clientHeight;
-        if (w < 1 || h < 1) return;
-        overlay.width = w;
-        overlay.height = h;
-    }
-
-    function toDisplayBox(box) {
-        const scaleX = overlay.width / video.videoWidth;
-        const scaleY = overlay.height / video.videoHeight;
-        const [x, y, w, h] = box;
-        return [x * scaleX, y * scaleY, w * scaleX, h * scaleY];
-    }
-
-    async function requestCameraStream() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            throw new Error("Camera not supported in this browser.");
-        }
-
-        const attempts = [
-            {
-                video: {
-                    facingMode: { ideal: "environment" },
-                    width: { ideal: 1280 },
-                    height: { ideal: 720 }
-                },
-                audio: false
-            },
-            {
-                video: { facingMode: { ideal: "environment" } },
-                audio: false
-            },
-            { video: true, audio: false }
-        ];
-
-        let lastError;
-        for (const constraints of attempts) {
-            try {
-                return await navigator.mediaDevices.getUserMedia(constraints);
-            } catch (err) {
-                lastError = err;
-            }
-        }
-        throw lastError;
-    }
-
-    function stopCamera() {
-        if (cameraStream) {
-            cameraStream.getTracks().forEach(track => track.stop());
-            cameraStream = null;
-        }
-        video.srcObject = null;
-    }
 
     try {
         await tf.setBackend("webgl");
@@ -164,67 +100,45 @@ async function startPipeline() {
         return;
     }
 
-    statusText.innerText = isMobile
-        ? "Ready. Tap to start the camera."
-        : "Models Loaded! Please start your webcam.";
+    statusText.innerText = "Models Loaded! Please start your webcam.";
     webcamBtn.disabled = false;
-    webcamBtn.innerText = isMobile ? "Start Camera" : "Start Webcam";
-
-    if (videoFrame && typeof ResizeObserver !== "undefined") {
-        const resizeObserver = new ResizeObserver(() => syncOverlaySize());
-        resizeObserver.observe(videoFrame);
-    }
-    window.addEventListener("orientationchange", () => {
-        setTimeout(syncOverlaySize, 250);
-    });
 
     webcamBtn.addEventListener("click", async () => {
         try {
-            statusText.innerText = "Requesting camera access...";
+            statusText.innerText = "Requesting webcam access...";
             webcamBtn.disabled = true;
 
-            stopCamera();
-            cameraStream = await requestCameraStream();
-            video.srcObject = cameraStream;
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { width: 640, height: 480, facingMode: "environment" },
+                audio: false
+            });
+            video.srcObject = stream;
 
             video.onloadedmetadata = () => {
-                video.play().catch(console.error);
-                syncOverlaySize();
-                frameCount = 0;
+                video.play();
+                overlay.width = video.clientWidth;
+                overlay.height = video.clientHeight;
                 processFrame();
-                statusText.innerText = "Scanning for apples...";
+                statusText.innerText = "Running Inference on Webcam...";
             };
         } catch (err) {
-            statusText.innerText = isMobile
-                ? "Camera blocked or unavailable. Use HTTPS and allow camera access."
-                : "Webcam error or permission denied.";
+            statusText.innerText = "Webcam error or permission denied.";
             console.error("Camera error:", err);
             webcamBtn.disabled = false;
         }
     });
 
-    document.addEventListener("visibilitychange", () => {
-        if (document.hidden && cameraStream) {
-            cameraStream.getTracks().forEach(track => { track.enabled = false; });
-        } else if (cameraStream) {
-            cameraStream.getTracks().forEach(track => { track.enabled = true; });
-        }
+    video.addEventListener("resize", () => {
+        overlay.width = video.clientWidth;
+        overlay.height = video.clientHeight;
     });
 
     async function processFrame() {
-        if (video.paused || video.ended || !cameraStream) {
+        if (video.paused || video.ended) {
             webcamBtn.disabled = false;
-            statusText.innerText = "Camera stopped.";
+            statusText.innerText = "Video Ended.";
             return;
         }
-
-        frameCount += 1;
-        if (frameCount % frameSkip !== 0) {
-            requestAnimationFrame(processFrame);
-            return;
-        }
-
-        syncOverlaySize();
 
         let detections = await yolo.detect(video);
         detections = detections.filter(d => d.classId === 47);
@@ -235,8 +149,6 @@ async function startPipeline() {
 
         let confidenceSum = 0;
         let confidentObjectCount = 0;
-        const labelFontSize = Math.max(12, Math.round(overlay.width / 28));
-        const boxLineWidth = Math.max(2, Math.round(overlay.width / 180));
 
         for (let obj of trackedObjects) {
             const [x, y, w, h] = obj.box;
@@ -301,16 +213,18 @@ async function startPipeline() {
                 confidentObjectCount += 1;
             }
 
-            const [dispX, dispY, dispW, dispH] = toDisplayBox(obj.box);
+            const dispX = x * (overlay.width / video.videoWidth);
+            const dispY = y * (overlay.height / video.videoHeight);
+            const dispW = w * (overlay.width / video.videoWidth);
+            const dispH = h * (overlay.height / video.videoHeight);
 
             ctx.strokeStyle = color;
-            ctx.lineWidth = boxLineWidth;
+            ctx.lineWidth = 3;
             ctx.strokeRect(dispX, dispY, dispW, dispH);
 
             ctx.fillStyle = color;
-            ctx.font = `600 ${labelFontSize}px system-ui, sans-serif`;
-            const labelY = Math.max(labelFontSize + 4, dispY - 6);
-            ctx.fillText(`ID: ${obj.id} | ${label}`, dispX, labelY);
+            ctx.font = "18px Arial";
+            ctx.fillText(`ID: ${obj.id} | ${label}`, dispX, dispY - 5);
         }
 
         const averageConfidence = confidentObjectCount > 0 ? Math.round((confidenceSum / confidentObjectCount) * 100) : 0;

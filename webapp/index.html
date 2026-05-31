@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>Apple Quality Inspection</title>
     <style>
         :root {
@@ -22,14 +25,20 @@
             box-sizing: border-box;
         }
 
+        html {
+            -webkit-text-size-adjust: 100%;
+        }
+
         body {
             margin: 0;
             min-height: 100vh;
+            min-height: 100dvh;
             font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             color: var(--text);
             background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.12), transparent 25%),
                         radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.12), transparent 20%),
                         var(--bg);
+            padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
         }
 
         .page-wrapper {
@@ -73,12 +82,15 @@
 
         .control-panel button {
             padding: 14px 24px;
+            min-height: 48px;
             border-radius: 999px;
             border: none;
             background: var(--primary);
             color: white;
             font-size: 1rem;
             cursor: pointer;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
             transition: transform 0.2s ease, background 0.2s ease;
         }
 
@@ -88,8 +100,10 @@
             background: #94a3b8;
         }
 
-        .control-panel button:hover:not(:disabled) {
-            transform: translateY(-1px);
+        @media (hover: hover) {
+            .control-panel button:hover:not(:disabled) {
+                transform: translateY(-1px);
+            }
         }
 
         .status-chip {
@@ -100,6 +114,8 @@
             border: 1px solid var(--border);
             color: var(--text);
             font-weight: 600;
+            font-size: 0.95rem;
+            line-height: 1.4;
         }
 
         .dashboard-grid {
@@ -124,18 +140,27 @@
         }
 
         .video-wrapper {
-            position: relative;
+            display: flex;
+            justify-content: center;
             border-radius: 24px;
             overflow: hidden;
             background: #000;
             box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.04);
         }
 
+        .video-frame {
+            position: relative;
+            width: 100%;
+            max-height: min(70vh, 70dvh);
+            line-height: 0;
+        }
+
         video {
             display: block;
             width: 100%;
             height: auto;
-            min-height: 360px;
+            max-height: min(70vh, 70dvh);
+            object-fit: contain;
         }
 
         canvas {
@@ -221,15 +246,83 @@
             .dashboard-grid {
                 grid-template-columns: 1fr;
             }
+
+            .video-frame,
+            video {
+                max-height: min(55vh, 55dvh);
+            }
         }
 
         @media (max-width: 640px) {
             .page-wrapper {
-                padding: 20px 16px 32px;
+                padding: 16px 12px 24px;
+            }
+
+            .topbar {
+                flex-direction: column;
+                margin-bottom: 16px;
+                gap: 16px;
+            }
+
+            .title-group h1 {
+                font-size: 1.65rem;
+            }
+
+            .title-group p {
+                font-size: 0.95rem;
+                margin-top: 8px;
             }
 
             .control-panel {
-                justify-content: center;
+                width: 100%;
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .control-panel button {
+                width: 100%;
+                font-size: 1.05rem;
+            }
+
+            .status-chip {
+                min-width: 0;
+                width: 100%;
+                text-align: center;
+            }
+
+            .card {
+                padding: 16px;
+                border-radius: 20px;
+            }
+
+            .video-wrapper {
+                border-radius: 16px;
+            }
+
+            .video-frame,
+            video {
+                max-height: min(50vh, 50dvh);
+            }
+
+            .stats-grid {
+                gap: 12px;
+                margin-top: 0;
+            }
+
+            .metric-card {
+                padding: 14px 16px;
+            }
+
+            .metric-card p {
+                font-size: 1.5rem;
+            }
+
+            .log-card {
+                min-height: 160px;
+            }
+
+            .log-card ul {
+                max-height: 160px;
             }
         }
     </style>
@@ -253,8 +346,10 @@
         <div class="dashboard-grid">
             <div class="card video-card">
                 <div class="video-wrapper">
-                    <video id="video" playsinline autoplay muted></video>
-                    <canvas id="overlay"></canvas>
+                    <div class="video-frame" id="video-frame">
+                        <video id="video" playsinline webkit-playsinline autoplay muted></video>
+                        <canvas id="overlay"></canvas>
+                    </div>
                 </div>
             </div>
 

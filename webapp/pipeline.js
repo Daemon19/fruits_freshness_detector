@@ -47,6 +47,12 @@ async function startPipeline() {
     const cropCanvas = document.getElementById("crop-canvas");
     const cropCtx = cropCanvas.getContext("2d");
     const statusText = document.getElementById("status");
+    const totalApplesEl = document.getElementById("total-apples");
+    const freshApplesEl = document.getElementById("fresh-apples");
+    const rottenApplesEl = document.getElementById("rotten-apples");
+    const avgConfidenceEl = document.getElementById("avg-confidence");
+    const detectionListEl = document.getElementById("detection-list");
+    const eventHistory = [];
 
     // Initialize tools
     const yolo = new YoloDetector('models/yolov8n_web_model/model.json');
@@ -115,6 +121,11 @@ async function startPipeline() {
         ctx.clearRect(0, 0, overlay.width, overlay.height);
 
         // 3. Classify & Display
+        let totalApples = trackedObjects.length;
+        let freshCount = 0;
+        let rottenCount = 0;
+        let confidenceSum = 0;
+
         for (let obj of trackedObjects) {
             const [x, y, w, h] = obj.box;
             
@@ -149,6 +160,14 @@ async function startPipeline() {
             const rawLabel = cnn.classes[topIndex] || "Unknown";
             const isFresh = rawLabel.toLowerCase().includes("fresh");
             
+            if (rawLabel !== "Unknown") {
+                if (isFresh) freshCount += 1;
+                else rottenCount += 1;
+                confidenceSum += maxProb;
+                eventHistory.unshift(`${new Date().toLocaleTimeString()}: ${isFresh ? 'Fresh' : 'Rotten'} Apple (${(maxProb * 100).toFixed(0)}%)`);
+                if (eventHistory.length > 6) eventHistory.pop();
+            }
+
             // Since we are apple-only, we can simplify the label
             const condition = isFresh ? "Fresh" : "Rotten";
             const label = `${condition} Apple`;
@@ -168,6 +187,18 @@ async function startPipeline() {
             ctx.fillStyle = color;
             ctx.font = "18px Arial";
             ctx.fillText(`ID: ${obj.id} | ${label}`, dispX, dispY - 5);
+        }
+
+        const averageConfidence = totalApples > 0 ? Math.round((confidenceSum / totalApples) * 100) : 0;
+        totalApplesEl.innerText = totalApples;
+        freshApplesEl.innerText = freshCount;
+        rottenApplesEl.innerText = rottenCount;
+        avgConfidenceEl.innerText = `${averageConfidence}%`;
+
+        if (eventHistory.length === 0) {
+            detectionListEl.innerHTML = '<li>No detections yet.</li>';
+        } else {
+            detectionListEl.innerHTML = eventHistory.map(item => `<li>${item}</li>`).join('');
         }
 
         requestAnimationFrame(processFrame);

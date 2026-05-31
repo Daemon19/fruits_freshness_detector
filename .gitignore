@@ -11,7 +11,7 @@ env/
 # Jupyter notebooks checkpoints
 .ipynb_checkpoints/
 # Dataset files you don’t want to version (large binaries, etc.)
-data/
+dataset/
 *.h5
 *.pth
 # OS / editor

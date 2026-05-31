@@ -87,7 +87,8 @@ class YoloDetector {
                 const [y1, x1, y2, x2] = boxes[idx];
                 detections.push({
                     box: [x1, y1, x2 - x1, y2 - y1], // [x, y, w, h] format for tracking
-                    score: scores[idx]
+                    score: scores[idx],
+                    classId: classIds[idx] // Include class ID
                 });
             }
             

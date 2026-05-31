@@ -50,7 +50,7 @@ async function startPipeline() {
 
     // Initialize tools
     const yolo = new YoloDetector('models/yolov8n_web_model/model.json');
-    const cnn = new QualityClassifier('models/cnn_tfjs/model.json', 'models/cnn_tfjs/classes.json');
+    const cnn = new QualityClassifier('models/apple_tfjs/model.json', 'models/apple_tfjs/classes.json');
     const tracker = new BoxTracker(15, 0.3);
 
     try {
@@ -104,7 +104,10 @@ async function startPipeline() {
         }
 
         // 1. Detect
-        const detections = await yolo.detect(video);
+        let detections = await yolo.detect(video);
+        
+        // Filter for apples only (COCO class ID 47 is 'apple')
+        detections = detections.filter(d => d.classId === 47);
         
         // 2. Track
         const trackedObjects = tracker.update(detections);
@@ -145,11 +148,10 @@ async function startPipeline() {
 
             const rawLabel = cnn.classes[topIndex] || "Unknown";
             const isFresh = rawLabel.toLowerCase().includes("fresh");
-            let displayLabel = rawLabel.replace(/fresh/i, "").replace(/rotten/i, "");
-            displayLabel = displayLabel.charAt(0).toUpperCase() + displayLabel.slice(1);
             
+            // Since we are apple-only, we can simplify the label
             const condition = isFresh ? "Fresh" : "Rotten";
-            const label = `${condition} ${displayLabel}`;
+            const label = `${condition} Apple`;
             const color = isFresh ? "#00FF00" : "#FF0000";
 
             // Draw bounding box
